@@ -541,7 +541,7 @@ function drawData() {
   state.standLayer = L.geoJSON(L_.skovafdelinger, {
     style: f => standStyle(f, counts),
     onEachFeature: (f, lyr) => {
-      lyr.on("click", () => selectStand(f));
+      lyr.on("click", e => selectStand(f, e.latlng));
       lyr.bindTooltip(labelHtml(f.properties, true, counts), { permanent: true, direction: "center", className: "litra-label", pane: "litraLabels" });
     },
   }).addTo(map);
@@ -867,7 +867,42 @@ map.on("dragstart", () => { follow = false; });
 
 /* ------------------------------------------------------------------ bundark (UI) */
 const sheet = $("#sheet");
-function openSheet(html, full = false) { sheet.innerHTML = '<div class="grab"></div>' + html; sheet.classList.remove("hidden"); sheet.classList.toggle("full", full); sheet.scrollTop = 0; }
+function openSheet(html, full = false) { sheet.innerHTML = '<div class="grab"></div>' + html; sheet.classList.remove("hidden", "peek", "open", "anim"); sheet.classList.toggle("full", full); sheet.scrollTop = 0; }
+
+/* CLAUDE-6660: når man trykker på et litra, åbner boksen lav (ca. 40 % af skærmen), og kortet flyttes, så litraet
+   står i den del af kortet, boksen ikke dækker. Træk op eller tryk på håndtaget for hele boksen, træk ned for lav igen. */
+function peekSheet(f, at) {
+  sheet.classList.add("peek");
+  requestAnimationFrame(() => keepVisible(f, at));
+}
+function keepVisible(f, at) {
+  if (!f || sheet.classList.contains("hidden")) return;
+  try {
+    const size = map.getSize(), sh = sheet.getBoundingClientRect(), mr = map.getContainer().getBoundingClientRect();
+    const bottom = Math.max(0, Math.min(size.y, sh.top - mr.top)) - 12, top = 64;   // 64: plads til toplinjen
+    if (bottom - top < 80) return;
+    const b = L.geoJSON(f).getBounds();
+    const nw = map.latLngToContainerPoint(b.getNorthWest()), se = map.latLngToContainerPoint(b.getSouthEast());
+    if (nw.y >= top && se.y <= bottom && nw.x >= 0 && se.x <= size.x) return;   // ses allerede
+    const fits = se.y - nw.y <= bottom - top && se.x - nw.x <= size.x;
+    const target = map.latLngToContainerPoint(fits || !at ? b.getCenter() : at);
+    map.panBy([target.x - size.x / 2, target.y - (top + bottom) / 2], { animate: true });
+  } catch (e) { /* litra uden form */ }
+}
+function setSheetOpen(open) {
+  sheet.classList.add("anim");   // kun glidende, når man selv åbner/lukker (ellers måles boksen midt i bevægelsen)
+  sheet.classList.toggle("open", open);
+  if (!open) { sheet.scrollTop = 0; setTimeout(() => keepVisible(state.selected), 250); }
+}
+sheet.addEventListener("click", e => { if (e.target.classList.contains("grab") && sheet.classList.contains("peek")) setSheetOpen(!sheet.classList.contains("open")); });
+let sheetTouchY = null;
+sheet.addEventListener("touchstart", e => { sheetTouchY = sheet.classList.contains("peek") && (sheet.scrollTop <= 0 || e.target.closest(".grab, .head")) ? e.touches[0].clientY : null; }, { passive: true });
+sheet.addEventListener("touchend", e => {
+  if (sheetTouchY === null) return;
+  const dy = e.changedTouches[0].clientY - sheetTouchY; sheetTouchY = null;
+  if (dy < -40 && !sheet.classList.contains("open")) setSheetOpen(true);
+  else if (dy > 40 && sheet.classList.contains("open") && sheet.scrollTop <= 0) setSheetOpen(false);
+}, { passive: true });
 function closeSheet() { sheet.classList.add("hidden"); state.selected = null; restyle(); }
 sheet.addEventListener("click", e => { if (e.target.closest(".close")) closeSheet(); });
 
@@ -908,12 +943,13 @@ function registerSheet() {
     ${regTiles(false)}`);
 }
 
-function selectStand(f) {
+function selectStand(f, at) {
   if (isContractor()) {   // CLAUDE-1280: kun litraets navn og egne opgaver
     const p = f.properties, ts = openTasks().filter(t => isMine(t) && t.stand?.key === standKey(p));
     state.selected = f; restyle();
-    return openSheet(`<div class="head"><h3>${esc(standLabel(p))} · ${esc(p["træart"] || "")}</h3><button class="close">Luk</button></div>
+    openSheet(`<div class="head"><h3>${esc(standLabel(p))} · ${esc(p["træart"] || "")}</h3><button class="close">Luk</button></div>
       ${ts.length ? `<div class="stand-tasks">${ts.map(t => `<button class="task-row" data-act="openTask" data-id="${esc(t.id)}">⚑ ${esc(t.title)}</button>`).join("")}</div>` : '<p class="muted">Ingen opgaver til dig her.</p>'}`);
+    return peekSheet(f, at);   // CLAUDE-6660
   }
   state.selected = f; restyle();
   const p = f.properties, key = standKey(p), regs = state.regs.filter(r => r.stand?.key === key);
@@ -936,6 +972,7 @@ function selectStand(f) {
     ${s.plots || s.points || s.Hg != null || s.Dg != null ? `<div class="result">${standResultHtml(s, p)}</div>` : ""}
     <ul class="list">${regs.filter(r => !r.data.parent).map(regItem).join("")}</ul>`);
   hydrateThumbs();
+  peekSheet(f, at);   // CLAUDE-6660
 }
 
 /* CLAUDE-1162: litraets feltdata. Første linje er hovedartens tal (dem, der går i taksationsarket); «skøn» eksporteres ikke. */
