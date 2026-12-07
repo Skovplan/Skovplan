@@ -539,6 +539,7 @@ function drawData() {
   const hidden = hiddenLayers(), extra = state.data.extra?.lag || {};
   const counts = countByStand();
   state.standLayer = L.geoJSON(L_.skovafdelinger, {
+    renderer: standRenderer(),   // CLAUDE-6670: canvas – hurtigere end hundredvis af SVG-flader, når kortet flyttes
     style: f => standStyle(f, counts),
     onEachFeature: (f, lyr) => {
       lyr.on("click", e => selectStand(f, e.latlng));
@@ -590,22 +591,35 @@ function labelHtml(p, full, counts = countByStand()) {
   const shown = full ? lines : lines.slice(0, 1);
   return shown.map(esc).join("<br>") + (counts[standKey(p)] ? " ●" : "");
 }
+/* CLAUDE-6670: én fælles canvas til litraerne. */
+let _standCanvas = null;
+const standRenderer = () => _standCanvas || (_standCanvas = L.canvas({ padding: 0.5, tolerance: 4 }));
+/* CLAUDE-6670: kun mærkater for litraer i (eller lige uden for) det viste udsnit er åbne. Før var alle ~500 åbne
+   som HTML-elementer, der blev flyttet ved hver zoom og målt ved hvert træk – det gjorde kortet tungt. */
+const layerBounds = l => l._bb6670 || (l._bb6670 = l.getBounds());
+function labelsInView(layers, show, each) {
+  const view = map.getBounds().pad(0.25), open = [];
+  for (const l of layers) {
+    const t = l.getTooltip(); if (!t) continue;
+    const want = show && view.intersects(layerBounds(l));
+    if (want) { each?.(l, t); if (!l.isTooltipOpen()) l.openTooltip(); open.push(l); }
+    else if (l.isTooltipOpen()) l.closeTooltip();
+  }
+  return open;
+}
 function updateLabels() {
   if (!state.standLayer) return; const z = map.getZoom(), show = z >= 14, full = z >= 16;
-  const counts = countByStand();
-  state.standLayer.eachLayer(l => {
-    const t = l.getTooltip(); if (!t) return;
-    if (t._full !== full) { t.setContent(labelHtml(l.feature.properties, full, counts)); t._full = full; }
-    show ? l.openTooltip() : l.closeTooltip();
-  });
+  const counts = countByStand(), ls = [];
+  state.standLayer.eachLayer(l => ls.push(l));
+  labelsInView(ls, show, (l, t) => { if (t._full !== full) { t.setContent(labelHtml(l.feature.properties, full, counts)); t._full = full; } });
   (state.extraLabels || []).forEach(t => z >= 15 ? t.addTo(map) : t.remove());
   if (show) requestAnimationFrame(declutter);
 }
 /* Som i SkovPlan: mærkater må ikke overlappe; det største litra vinder, de mindre skjules. */
-const layerArea = l => { const b = l.getBounds(); return (b.getEast() - b.getWest()) * (b.getNorth() - b.getSouth()); };
+const layerArea = l => { const b = layerBounds(l); return (b.getEast() - b.getWest()) * (b.getNorth() - b.getSouth()); };
 function declutter() {
   if (!state.standLayer) return;
-  const ls = []; state.standLayer.eachLayer(l => ls.push(l));
+  const ls = []; state.standLayer.eachLayer(l => { if (l.isTooltipOpen()) ls.push(l); });   // CLAUDE-6670: kun de åbne
   declutterLabels(ls, layerArea);
 }
 /* CLAUDE-2170: fælles for feltpakkens og entreprenørens kort; højeste vægt vinder. */
@@ -621,7 +635,7 @@ function declutterLabels(layers, weight) {
     else placed.push(r);
   }
 }
-map.on("moveend", () => state.standLayer && map.getZoom() >= 14 && requestAnimationFrame(declutter));
+map.on("moveend", () => state.standLayer && map.getZoom() >= 14 && requestAnimationFrame(updateLabels));   // CLAUDE-6670: åbner mærkater, der er kommet ind i billedet
 function hiddenLayers() { try { return new Set(JSON.parse(safeLS("hiddenLayers") || "[]")); } catch (e) { return new Set(); } }
 function layerMenu() {
   const extra = state.data?.extra?.lag || {}, hidden = hiddenLayers();
@@ -879,14 +893,11 @@ function keepVisible(f, at) {
   if (!f || sheet.classList.contains("hidden")) return;
   try {
     const size = map.getSize(), sh = sheet.getBoundingClientRect(), mr = map.getContainer().getBoundingClientRect();
-    const bottom = Math.max(0, Math.min(size.y, sh.top - mr.top)) - 12, top = 64;   // 64: plads til toplinjen
+    const bottom = Math.max(0, Math.min(size.y, sh.top - mr.top)) - 12, top = 76;   // 76: plads til toplinjen
     if (bottom - top < 80) return;
+    // CLAUDE-6670: litraet centreres altid i den del af kortet, der kan ses; er det for stort, zoomes ud (aldrig ind)
     const b = L.geoJSON(f).getBounds();
-    const nw = map.latLngToContainerPoint(b.getNorthWest()), se = map.latLngToContainerPoint(b.getSouthEast());
-    if (nw.y >= top && se.y <= bottom && nw.x >= 0 && se.x <= size.x) return;   // ses allerede
-    const fits = se.y - nw.y <= bottom - top && se.x - nw.x <= size.x;
-    const target = map.latLngToContainerPoint(fits || !at ? b.getCenter() : at);
-    map.panBy([target.x - size.x / 2, target.y - (top + bottom) / 2], { animate: true });
+    map.fitBounds(b, { paddingTopLeft: [16, top], paddingBottomRight: [16, size.y - bottom], maxZoom: map.getZoom(), animate: true });
   } catch (e) { /* litra uden form */ }
 }
 function setSheetOpen(open) {
@@ -2467,8 +2478,8 @@ function updateBaseLabels() {
   baseLabels = baseLabels.filter(l => map.hasLayer(l));
   if (!baseLabels.length) return;
   const show = map.getZoom() >= 14;
-  baseLabels.forEach(l => show ? l.openTooltip() : l.closeTooltip());
-  if (show) requestAnimationFrame(() => declutterLabels(baseLabels, l => baseLabelPri.has(litraKey(l.feature?.properties?.l)) ? Infinity : layerArea(l)));
+  const openBase = labelsInView(baseLabels, show);   // CLAUDE-6670
+  if (show) requestAnimationFrame(() => declutterLabels(openBase, l => baseLabelPri.has(litraKey(l.feature?.properties?.l)) ? Infinity : layerArea(l)));
 }
 map.on("zoomend", updateBaseLabels);
 map.on("moveend", () => baseLabels.length && map.getZoom() >= 14 && requestAnimationFrame(() => updateBaseLabels()));
@@ -2479,7 +2490,7 @@ function drawBaseMap(group, kort, pri) {
   if (!kort) return;
   baseLabels = []; baseLabelPri = new Set((pri || []).filter(Boolean).map(litraKey));
   const F = kort.farver;   // CLAUDE-1892: SkovPlans farver
-  if (kort.skovafdelinger?.features?.length) L.geoJSON(kort.skovafdelinger, { interactive: false,
+  if (kort.skovafdelinger?.features?.length) L.geoJSON(kort.skovafdelinger, { interactive: false, renderer: standRenderer(),   // CLAUDE-6670
     style: f => { const sf = standFill(F, f.properties?.a);
       return sf ? { color: sf.k, opacity: Math.max(sf.ka, 0.35), weight: 1, fillColor: sf.f, fillOpacity: 0.45 }   // CLAUDE-2160
         : { color: "#2b3a2f", weight: 1, fillColor: colorFor(f.properties?.a), fillOpacity: 0.45 }; },
