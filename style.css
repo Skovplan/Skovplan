@@ -530,3 +530,10 @@ body.jobmode #title { pointer-events: none; } body.jobmode #title .chev { displa
 /* del ejendommen: QR-kode */
 .qrbox { background: #fff; border: 1px solid var(--line); border-radius: 20px; padding: 14px; margin: 10px auto 12px; width: min(280px, 80vw); }
 .qrbox svg { display: block; width: 100%; height: auto; }
+
+/* CLAUDE-6660: litra-boksen åbner lav, så litraet kan ses over den. Håndtaget/træk op giver hele boksen. */
+.sheet.peek { max-height: 42vh; max-height: 42dvh; }
+.sheet.peek.anim { transition: max-height .2s ease; }
+.sheet.peek.open { max-height: 78vh; max-height: 78dvh; }
+.sheet.peek .grab { cursor: pointer; position: relative; }
+.sheet.peek .grab::after { content: ""; position: absolute; left: -40px; right: -40px; top: -14px; bottom: -14px; }
