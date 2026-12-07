@@ -675,7 +675,7 @@ function startGps() {
       : (st ? `Du står i ${standLabel(st.properties)} · ` : "") + `±${Math.round(accuracy)} m`;
     trackPoint(lat, lon, accuracy, pos.timestamp); remindStand(lat, lon, accuracy); updateNav();
     pasCheck();   // CLAUDE-1795
-  }, err => toast("GPS er ikke tilgængelig" + (err.message ? ": " + err.message : "")), { enableHighAccuracy: true, maximumAge: 5000, timeout: 30000 });
+  }, err => toast(err.code === 1 ? "GPS er slået fra for appen. Tillad placering i telefonens indstillinger." : err.code === 3 ? "GPS fandt ingen position endnu. Gå evt. ud i en lysning." : "GPS er ikke tilgængelig lige nu.", 5000), { enableHighAccuracy: true, maximumAge: 5000, timeout: 30000 });
 }
 function inRing(x, y, ring) {
   let inside = false;
@@ -954,6 +954,8 @@ function registerSheet() {
     ${regTiles(false)}`);
 }
 
+/* UI-polish: interne koder fra SkovPlan («Kildeart: dgr») vises ikke i litraets bemærkning */
+const visBemaerkning = b => String(b || "").split(/\s*[;\n]\s*/).filter(x => x && !/^kildeart\s*:/i.test(x)).join("; ");
 function selectStand(f, at) {
   if (isContractor()) {   // CLAUDE-1280: kun litraets navn og egne opgaver
     const p = f.properties, ts = openTasks().filter(t => isMine(t) && t.stand?.key === standKey(p));
@@ -965,19 +967,20 @@ function selectStand(f, at) {
   state.selected = f; restyle();
   const p = f.properties, key = standKey(p), regs = state.regs.filter(r => r.stand?.key === key);
   const s = standSummary(regs);
-  const fact = (v, lbl, d = 1) => v === null || v === undefined || v === "" || Number.isNaN(v) ? "" : `<div><b>${typeof v === "number" ? fmt(v, d) : esc(v)}</b><span>${lbl}</span></div>`;
+  const skov = isForestStand(p);   // UI-polish: vej, mose, eng osv. viser kun areal
+  const fact = (v, lbl, d = 1, nul = false) => v === null || v === undefined || v === "" || Number.isNaN(v) || (!nul && v === 0) ? "" : `<div><b>${typeof v === "number" ? fmt(v, d) : esc(v)}</b><span>${lbl}</span></div>`;
   const dataYear = p.taksationsaar || p.dataaar;
   openSheet(`
     <div class="head"><div class="htitle"><h3>${esc(standLabel(p))}</h3><span class="muted">${esc(p["træart"] || "")}${p.etableringsaar ? " · anlagt " + p.etableringsaar : ""}${dataYear ? " · data fra " + dataYear : ""}</span></div><button class="close">Luk</button></div>
     <div class="facts">
-      ${fact(standArea(key), "ha", 2)}${fact(p.alder ?? (p.etableringsaar ? YEAR - p.etableringsaar : null), "år", 0)}
-      ${fact(num(p.middelhoejde_m), "Hg m")}${fact(num(p.middeldiameter_cm), "Dg cm")}${fact(num(p.stamtal_ha), "stk/ha", 0)}
-      ${fact(num(p.grundflade_m2_ha), "G m²/ha")}${fact(num(p.vedmasse_m3_ha), "m³/ha", 0)}
+      ${fact(standArea(key), "ha", 2, true)}${skov ? fact(p.alder ?? (p.etableringsaar ? YEAR - p.etableringsaar : null), "år", 0) : ""}
+      ${skov ? fact(num(p.middelhoejde_m), "Hg m") + fact(num(p.middeldiameter_cm), "Dg cm") + fact(num(p.stamtal_ha), "stk/ha", 0) : ""}
+      ${skov ? fact(num(p.grundflade_m2_ha), "G m²/ha") + fact(num(p.vedmasse_m3_ha), "m³/ha", 0) : ""}
     </div>
-    ${p.p3_status === "Ja" ? `<p class="p3">§3-beskyttet${p.p3_naturtyper ? ": " + esc(p.p3_naturtyper) : ""}</p>` : ""}
-    ${p["bemærkning"] ? `<p class="muted">${esc(p["bemærkning"])}</p>` : ""}
-    ${(() => { const ts = openTasks().filter(t => t.stand?.key === key); return ts.length ? `<div class="stand-tasks">${ts.map(t => `<button class="task-row" data-act="openTask" data-id="${esc(t.id)}">⚑ ${esc(t.title)}<span class="muted small">${t.assignee ? " · " + (sameName(t.assignee, myName()) ? "dig" : esc(t.assignee)) : ""}${t.due ? " · frist " + new Date(t.due + "T12:00").toLocaleDateString("da-DK", { day: "numeric", month: "short" }) : ""}</span></button>`).join("")}</div>` : ""; })()}
     ${regTiles(true)}
+    ${p.p3_status === "Ja" ? `<p class="p3">§3-beskyttet${p.p3_naturtyper ? ": " + esc(p.p3_naturtyper) : ""}</p>` : ""}
+    ${visBemaerkning(p["bemærkning"]) ? `<p class="muted">${esc(visBemaerkning(p["bemærkning"]))}</p>` : ""}
+    ${(() => { const ts = openTasks().filter(t => t.stand?.key === key); return ts.length ? `<div class="stand-tasks">${ts.map(t => `<button class="task-row" data-act="openTask" data-id="${esc(t.id)}">⚑ ${esc(t.title)}<span class="muted small">${t.assignee ? " · " + (sameName(t.assignee, myName()) ? "dig" : esc(t.assignee)) : ""}${t.due ? " · frist " + new Date(t.due + "T12:00").toLocaleDateString("da-DK", { day: "numeric", month: "short" }) : ""}</span></button>`).join("")}</div>` : ""; })()}
     <button class="big ghost" data-act="goStand">➜ Gå til ${esc(standLabel(p))}</button>
     ${s.spread && s.spread.n > 1 ? `<p class="muted small">Relaskop: ${s.spread.n} punkter, G ${fmt(s.spread.mean, 1)} m²/ha${s.spread.se !== null ? ` ± ${fmt(s.spread.se, 0)} % (middelfejl)` : ""}${s.spread.se > 10 ? ". Tag flere punkter for et sikrere tal." : ""}</p>` : ""}
     ${s.plots || s.points || s.Hg != null || s.Dg != null ? `<div class="result">${standResultHtml(s, p)}</div>` : ""}
@@ -2180,14 +2183,15 @@ const isContractor = () => role() === "entreprenor";
 const roleName = () => (ROLES.find(r => r[0] === role()) || [])[1] || "";
 function askRole(force) {
   if (!force && role()) return applyRole();
-  $("#roleCard")?.remove();
+  const first = !role();   // UI-polish: første valg viser ingen toast oven i velkomstkortet
+  $("#roleCard")?.remove(); document.body.classList.add("vaelger-rolle");   // velkomstkortet venter, til rollen er valgt
   document.body.insertAdjacentHTML("beforeend", `<div id="roleCard" class="overlay role"><div class="card">
     <img src="logo-symbol.png" alt="" class="rlogo"><h2>Hvad er din rolle?</h2>
     <p class="muted">Appen viser det, du har brug for. Du kan skifte i menuen.</p>
     <div class="roles">${ROLES.map(([k, l, d]) => `<button data-role="${k}" class="${k === role() ? "on" : ""}"><b>${l}</b><span>${d}</span></button>`).join("")}</div>
   </div></div>`);
   $("#roleCard").onclick = e => { const b = e.target.closest("[data-role]"); if (!b) return;
-    safeLS("rolle", b.dataset.role); $("#roleCard").remove(); applyRole(); toast("Rolle: " + roleName()); if (isContractor() && state.data) taskList(); };
+    safeLS("rolle", b.dataset.role); $("#roleCard").remove(); document.body.classList.remove("vaelger-rolle"); applyRole(); if (!first) toast("Rolle: " + roleName()); if (isContractor() && state.data) taskList(); };
 }
 function applyRole() {
   document.body.classList.toggle("role-entreprenor", isContractor());

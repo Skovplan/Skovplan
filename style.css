@@ -537,3 +537,20 @@ body.jobmode #title { pointer-events: none; } body.jobmode #title .chev { displa
 .sheet.peek.open { max-height: 78vh; max-height: 78dvh; }
 .sheet.peek .grab { cursor: pointer; position: relative; }
 .sheet.peek .grab::after { content: ""; position: absolute; left: -40px; right: -40px; top: -14px; bottom: -14px; }
+
+/* UI-polish (7.12.2026) */
+/* rollevalget står alene; velkomstkortet kommer bagefter */
+body.vaelger-rolle #empty { display: none; }
+/* litraets tal: fire pr. række, så registreringsfliserne kan ses, når boksen åbner */
+.facts { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; margin: 8px 0 2px; }
+.facts div { padding: 6px 8px; border-radius: 12px; }
+.facts b { font-size: 17px; white-space: nowrap; }
+.facts span { white-space: nowrap; }
+.sheet .tiles { margin-top: 10px; }
+/* kortknapper mindst 44 px, så de kan rammes med handsker */
+.leaflet-touch .leaflet-bar a { width: 44px; height: 44px; line-height: 44px; font-size: 22px; }
+.fit-btn { width: 44px; height: 44px; font-size: 20px; border-radius: 12px; }
+/* små tekstknapper får et større trykfelt uden at fylde mere */
+.linklike { padding: 12px 4px; margin: -8px 0; }
+/* to knapper side om side stables på smalle telefoner i stedet for at blive skåret af */
+@media (max-width: 380px) { .row2 { flex-direction: column; } }
